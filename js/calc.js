@@ -86,3 +86,58 @@ export function planFor(routine, sessions, date) {
   const today = (wdOf(date) + 6) % 7;
   return { day, moved: !!(day && day !== own), done, late: left.filter(d => d !== day && o(d) < today), complete: !!week.length && !left.length };
 }
+
+/* ---------- sugerencia de carga ---------- */
+export const range = v => { const m = String(v ?? '').replace(/,/g, '.').match(/\d+(\.\d+)?/g); return m ? [+m[0], +(m[1] ?? m[0])] : null; };
+/* Salto de carga en kg: el fijado en Rutina o uno razonable según el ejercicio. */
+export function stepOf(x) {
+  if (num(x.step) > 0) return num(x.step);
+  const n = norm(x.name);
+  return /prensa/.test(n) ? 5 : /lateral|pajaro|face pull|martillo/.test(n) ? 1 : 2.5;
+}
+/* Ejercicios de técnica o velocidad: nunca se sugiere subir ni sumar repeticiones. */
+export const isTech = x => /muscle.?up|explosiv/.test(norm(x.name));
+const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+const same = (sets, s) => sets.filter(x => isWork(x) && x.t === s.t && String(x.tr ?? '') === String(s.tr ?? ''));
+const top = sets => { const kg = Math.max(0, ...sets.map(x => num(x.kg) || 0)), at = sets.filter(x => (num(x.kg) || 0) === kg), rp = at.map(x => num(x.rpe)).filter(x => x != null); return { kg, n: at.length, min: Math.min(...at.map(x => num(x.reps) || 0)), rpe: rp.length ? Math.max(...rp) : null, all: rp.length === at.length }; };
+
+/* Qué usar hoy en las series iguales a `s` (mismo tipo y misma meta).
+   `past`: registros anteriores del ejercicio, del más nuevo al más viejo: [{date, sets}]. `bw`: peso corporal si es lastrado, si no 0.
+   Devuelve null si no hay con qué comparar, o {dir: up|keep|down, kg, reps, fill, why}. `fill` son las reps que se autocompletan. */
+export function suggest(e, s, past, date, bw = 0) {
+  const r = range(s.tr), prev = past[0] && same(past[0].sets, s);
+  if (s.t === 'C' || !r || !prev || !prev.length) return null;
+  const [lo, hi] = r, tgt = range(s.trpe)?.[1] ?? null, p = top(prev), step = stepOf(e), plan = e.sets.filter(x => x.t === s.t && x.tr === s.tr).length;
+  if (!p.min) return null;
+  const over = tgt != null && p.rpe != null ? p.rpe - tgt : 0, at = p.rpe != null ? ' a RPE ' + fmt(p.rpe) : '';
+  const cut = f => Math.max(0, p.kg - Math.max(step, Math.round((p.kg + bw) * f / step) * step));
+  const keep = (why, reps = String(s.tr)) => ({ dir: 'keep', kg: p.kg, reps, fill: String(p.min), why });
+  const down = (f, why) => p.kg > 0 ? { dir: 'down', kg: cut(f), reps: String(s.tr), fill: String(lo), why } : null;
+
+  const gap = daysBetween(past[0].date, date);
+  if (gap >= 21) { const why = `Pasaron ${gap} días desde la última vez.`; return down(gap >= 42 ? .1 : .05, why) || keep(why + ' Retoma con calma.'); }
+  if (isTech(e)) {
+    if (over > 0) return down(.05, `Llegaste a RPE ${fmt(p.rpe)} y la meta es ${fmt(tgt)}.`) || keep(`Llegaste a RPE ${fmt(p.rpe)}. Usa una versión más fácil o negativas, lejos del fallo.`);
+    return keep('Prioriza la técnica, lejos del fallo.');
+  }
+  if (p.min < lo) {
+    const b = past[1] && same(past[1].sets, s), q = b && b.length ? top(b) : null;
+    if (over >= 1) return down(.05, `Hiciste ${p.min} reps${at}, bajo la meta.`) || keep('Quedaste bajo la meta. Descansa más entre series.');
+    if (q && q.min < lo && q.kg <= p.kg) return down(.05, 'Dos sesiones seguidas bajo la meta.') || keep('Dos sesiones seguidas bajo la meta. Usa una versión más fácil.');
+    return keep(`Quedaste en ${p.min} reps${at}. Repite la carga.`);
+  }
+  if (over > 0) return keep(`Cumpliste las reps, pero${at}. Busca que cueste menos.`);
+  const easy = p.all && tgt != null && over <= -2;
+  if (p.min >= hi || easy) {
+    if (p.n < plan) return keep(`Completa las ${plan} series con esta carga antes de subir.`);
+    if (!p.kg && !isBw(e)) return p.min >= hi ? keep('Llegaste al tope de reps. Agrega carga o usa una versión más difícil.') : keep('Quedaron reps en reserva.', String(Math.min(hi, p.min + 1)));
+    return { dir: 'up', kg: p.kg + (easy && p.min >= hi ? 2 : 1) * step, reps: String(s.tr), fill: String(lo), why: `Hiciste ${p.min} reps${at}.${p.rpe == null ? ' Anota el RPE para afinar.' : ''}` };
+  }
+  return keep(`Hiciste ${p.min} reps${at}. Suma una antes de subir la carga.`, String(p.min + 1));
+}
+/* Sugerencias de un ejercicio, una por grupo de series iguales, en orden. */
+export function suggestAll(e, past, date, bw) {
+  const seen = new Map();
+  e.sets.forEach(s => { const k = s.t + '|' + (s.tr ?? ''); if (!seen.has(k)) { const g = suggest(e, s, past, date, bw); seen.set(k, g && { t: s.t, ...g }); } });
+  return { of: s => seen.get(s.t + '|' + (s.tr ?? '')) || null, list: [...seen.values()].filter(Boolean) };
+}

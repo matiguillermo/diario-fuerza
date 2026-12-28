@@ -1,4 +1,4 @@
-import { uid, clone, pad, keyOf, addDays, wdOf, num, fmt, norm, work, planned, vol, isPerf, isWork, isBw, bwAt, best, prevSet, goalSnap, goalMark, goalTxt, goalSets, goalMet, dayOf as dayIn, planFor } from './calc.js';
+import { uid, clone, pad, keyOf, addDays, wdOf, num, fmt, norm, work, planned, vol, isPerf, isWork, isBw, bwAt, best, prevSet, goalSnap, goalMark, goalTxt, goalSets, goalMet, dayOf as dayIn, planFor, stepOf, suggestAll } from './calc.js';
 import { rep, X, defaultRoutine, defaultProfile, carryGoals, REFS, refMatch, FOODS, MEALS, makeBackup, readBackup, mergeData, replaceData, setsCsv, foodCsv } from './data.js';
 import { Store, persist } from './store.js';
 
@@ -47,8 +47,16 @@ function goalCard(s){const g=s.goal;if(!g)return '';const met=goalMet(s),b=best(
  return `<div class="card ${met?'met':''}" id="goal"><div class="gh"><span>${s.date===todayKey()?'Objetivo de hoy':'Objetivo del día'}</span>${met?'<b>✓ Cumplido</b>':''}</div><div class="gt">${esc(g.name)}${goalMark(g)?` · <span style="white-space:nowrap">${esc(goalMark(g))}</span>`:''}</div><p>${esc(info)}</p></div>`}
 function syncGoal(d){const s=S.sessions[todayKey()];if(s&&dayOf(s)===d){s.goal=goalSnap(d);save('sessions',s.date)}}
 
+/* ---------- sugerencia de carga ---------- */
+function sugFor(e,date){if(date<todayKey())return suggestAll({...e,sets:[]},[],date,0);const past=history(e.name).filter(h=>h.date<date).reverse().slice(0,2);return suggestAll(e,past,date,isBw(e)?bwAt(S.body,date)||0:0)}
+const kgIn=kg=>kg>0?String(Math.round(kg*100)/100).replace('.',','):'';
+/* Lo que se muestra en gris y se autocompleta al marcar: la sugerencia o, si no hay, la última vez. */
+function hint(e,si,date,sug=sugFor(e,date)){const x=e.sets[si],g=sug.of(x);if(g)return{kg:kgIn(g.kg),reps:g.fill};const l=lastFor(e.name,date),p=prevSet(l&&l.sets,e.sets,si);return{kg:p?p.kg||'':'',reps:(p&&p.reps)||''}}
+const SIGN={up:['↑','Sube a'],keep:['=','Mantén'],down:['↓','Baja a']},GROUP={T:'Top set',B:'Back-off',N:'Series'};
+const sugTxt=(sug,e)=>sug.list.map(g=>`<p class="sug ${g.dir}"><b>${SIGN[g.dir][0]} ${sug.list.length>1?GROUP[g.t]+': '+SIGN[g.dir][1].toLowerCase():SIGN[g.dir][1]} ${g.kg>0?fmt(g.kg,2)+' kg':isBw(e)?'peso corporal':'la carga'} × ${esc(g.reps)}</b> ${esc(g.why)}</p>`).join('');
+
 /* ---------- sesión de hoy ---------- */
-function buildSession(date,day){return{date,dayId:day?day.id:null,name:day?day.name:'Sesión libre',goal:goalSnap(day),notes:'',entries:(day?day.exercises:[]).map(x=>({id:uid(),name:x.name,rest:x.rest,note:x.note||'',bw:isBw(x),sets:x.sets.map(s=>({t:s.t,reps:'',kg:'',rpe:'',done:false,tr:s.reps,trpe:s.rpe}))}))}}
+function buildSession(date,day){return{date,dayId:day?day.id:null,name:day?day.name:'Sesión libre',goal:goalSnap(day),notes:'',entries:(day?day.exercises:[]).map(x=>({id:uid(),name:x.name,rest:x.rest,note:x.note||'',bw:isBw(x),...(num(x.step)>0?{step:num(x.step)}:{}),sets:x.sets.map(s=>({t:s.t,reps:'',kg:'',rpe:'',done:false,tr:s.reps,trpe:s.rpe}))}))}}
 function getSess(date){const o=S.sessions[date];if(o){if(o.goal===undefined&&(date>=todayKey()||!work(o).length))o.goal=goalSnap(dayOf(o));return o}if(!S.drafts[date]){const d=planFor(S.routine,S.sessions,date).day;const s=buildSession(date,d);if(!d)s.unassigned=true;S.drafts[date]=s}return S.drafts[date]}
 /* Al guardar se descartan los borradores: lo que toca otros días puede cambiar. */
 function touch(s){const d=s.date;S.sessions[d]=s;S.drafts={};delete s.unassigned;save('sessions',d)}
@@ -67,12 +75,12 @@ function viewHoy(){const date=S.date,s=getSess(date),done=work(s).length,total=p
  <button class="btn ghost" style="width:100%;margin-bottom:12px" data-act="addex">+ Ejercicio</button>
  <div class="card"><label class="f" style="margin:0">Notas de la sesión<textarea id="sNotes" placeholder="Cómo te sentiste, sueño, molestias…">${esc(s.notes||'')}</textarea></label></div>
  ${S.sessions[date]?'<button class="btn danger small" data-act="delsess">Borrar esta sesión</button>':''}`}
-function entryCard(e,ei,date){const last=lastFor(e.name,date);
- const rows=e.sets.map((x,si)=>{const ph=prevSet(last&&last.sets,e.sets,si);return `<div class="srow ${x.done?'done':''}" data-si="${si}"><button class="tag ${x.t}" data-act="tag" aria-label="Tipo de serie">${x.t==='N'?si+1:x.t}</button>
-  <input data-f="kg" inputmode="decimal" placeholder="${esc(ph?ph.kg||'':'')}" value="${esc(x.kg)}" aria-label="Kilos serie ${si+1}"><input data-f="reps" inputmode="numeric" placeholder="${esc(ph?ph.reps||(x.tr||''):(x.tr||''))}" value="${esc(x.reps)}" aria-label="Repeticiones serie ${si+1}"><input data-f="rpe" inputmode="decimal" placeholder="${esc(x.trpe||'')}" value="${esc(x.rpe)}" aria-label="RPE serie ${si+1}">
+function entryCard(e,ei,date){const last=lastFor(e.name,date),sug=sugFor(e,date);
+ const rows=e.sets.map((x,si)=>{const ph=hint(e,si,date,sug);return `<div class="srow ${x.done?'done':''}" data-si="${si}"><button class="tag ${x.t}" data-act="tag" aria-label="Tipo de serie">${x.t==='N'?si+1:x.t}</button>
+  <input data-f="kg" inputmode="decimal" placeholder="${esc(ph.kg)}" value="${esc(x.kg)}" aria-label="Kilos serie ${si+1}"><input data-f="reps" inputmode="numeric" placeholder="${esc(ph.reps||x.tr||'')}" value="${esc(x.reps)}" aria-label="Repeticiones serie ${si+1}"><input data-f="rpe" inputmode="decimal" placeholder="${esc(x.trpe||'')}" value="${esc(x.rpe)}" aria-label="RPE serie ${si+1}">
   <button class="chk" data-act="done" aria-pressed="${!!x.done}" aria-label="Serie hecha">✓</button></div>`}).join('');
  return `<section class="card ex" data-ei="${ei}"><header><h3>${esc(e.name)}</h3><button class="icon" data-act="exmenu" aria-label="Opciones del ejercicio">⋯</button></header>
- <p class="meta">Meta: ${esc(targetTxt(e.sets)||'libre')}</p>${last?`<p class="last"><b>Última vez · ${shortDate(last.date)}:</b> ${(w=>esc(w.slice(0,4).map(setTxt).join(' · '))+(w.length>4?' …':''))(last.sets.filter(isWork))}</p>`:''}${e.note?`<p class="note">${esc(e.note)}</p>`:''}
+ <p class="meta">Meta: ${esc(targetTxt(e.sets)||'libre')}</p>${last?`<p class="last"><b>Última vez · ${shortDate(last.date)}:</b> ${(w=>esc(w.slice(0,4).map(setTxt).join(' · '))+(w.length>4?' …':''))(last.sets.filter(isWork))}</p>`:''}${sugTxt(sug,e)}${e.note?`<p class="note">${esc(e.note)}</p>`:''}
  <div class="srow head"><span></span><span>${isBw(e)?'+ kg':'kg'}</span><span>reps</span><span>RPE</span><span></span></div>${rows}
  <div class="exfoot"><button class="btn ghost small" data-act="addset">+ Serie</button><button class="btn ghost small" data-act="rmset">− Serie</button></div></section>`}
 
@@ -97,7 +105,7 @@ function dayCard(d){const open=S.openDay===d.id;
 function exEditor(d,x){const open=S.openEx===x.id,a=`data-d="${d.id}" data-e="${x.id}"`;
  return `<div class="exrow"><button class="sum" data-act="toggleex" data-e="${x.id}" aria-expanded="${open}"><span><b>${esc(x.name)}</b><br><span class="tg">${esc(targetTxt(x.sets))}</span></span><span class="icon">${open?'−':'›'}</span></button>
  ${open?`<label class="f">Nombre del ejercicio<input data-r="name" ${a} value="${esc(x.name)}" list="exnames"></label>
- <div class="g2"><label class="f">Descanso (segundos)<input data-r="rest" ${a} inputmode="numeric" value="${esc(x.rest)}"></label><label class="f">Nota<input data-r="note" ${a} value="${esc(x.note)}"></label></div>
+ <div class="g2"><label class="f">Descanso (segundos)<input data-r="rest" ${a} inputmode="numeric" value="${esc(x.rest)}"></label><label class="f">Salto de carga (kg)<input data-r="step" ${a} inputmode="decimal" placeholder="${kgIn(stepOf({name:x.name}))}" value="${kgIn(num(x.step))}"></label></div><label class="f">Nota<input data-r="note" ${a} value="${esc(x.note)}"></label>
  <label class="chk2"><input type="checkbox" data-r="bw" ${a} ${isBw(x)?'checked':''}>Los kilos son lastre sobre mi peso corporal</label>
  <p class="lbl">Series meta</p>${x.sets.map((s,i)=>`<div class="setedit"><select data-r="t" ${a} data-s="${i}" aria-label="Tipo"><option value="N" ${s.t==='N'?'selected':''}>Normal</option><option value="T" ${s.t==='T'?'selected':''}>Top set</option><option value="B" ${s.t==='B'?'selected':''}>Back-off</option><option value="C" ${s.t==='C'?'selected':''}>Calent.</option></select><input data-r="reps" ${a} data-s="${i}" value="${esc(s.reps)}" placeholder="reps" aria-label="Repeticiones meta"><input data-r="rpe" ${a} data-s="${i}" value="${esc(s.rpe)}" placeholder="RPE" aria-label="RPE meta"><button class="icon" data-act="rmrset" ${a} data-s="${i}" aria-label="Quitar serie">✕</button></div>`).join('')}
  <div class="row" style="margin-top:10px"><button class="btn ghost small" data-act="addrset" ${a}>+ Serie</button><button class="btn ghost small" data-act="mvex" ${a} data-n="-1">↑</button><button class="btn ghost small" data-act="mvex" ${a} data-n="1">↓</button><button class="btn danger small" data-act="delrex" ${a}>Quitar</button></div>`:''}</div>`}
@@ -171,12 +179,12 @@ const A={
   S.sessions[S.date]?undoable('Sesión cambiada',[['sessions',S.date]],go):go()},
  tag(el){const{ei,si}=idx(el),s=getSess(S.date),x=s.entries[ei].sets[si];x.t=TAGS[(TAGS.indexOf(x.t)+1)%4];touch(s);render()},
  done(el){const{ei,si}=idx(el),s=getSess(S.date),e=s.entries[ei],x=e.sets[si];x.done=!x.done;
-  if(x.done){const l=lastFor(e.name,S.date),ph=prevSet(l&&l.sets,e.sets,si);if(!x.kg&&ph)x.kg=ph.kg||'';if(!x.reps)x.reps=(ph&&ph.reps)||(/^\d+$/.test(x.tr)?x.tr:'');startRest(e.rest||90,e.name)}touch(s);render()},
+  if(x.done){const ph=hint(e,si,S.date);if(!x.kg)x.kg=ph.kg;if(!x.reps)x.reps=ph.reps||(/^\d+$/.test(x.tr)?x.tr:'');startRest(e.rest||90,e.name)}touch(s);render()},
  addset(el){const{ei}=idx(el),s=getSess(S.date),e=s.entries[ei],l=e.sets[e.sets.length-1];e.sets.push({t:'N',reps:'',kg:'',rpe:'',done:false,tr:l?l.tr:'',trpe:l?l.trpe:''});touch(s);render()},
  rmset(el){const{ei}=idx(el),s=getSess(S.date),e=s.entries[ei];if(e.sets.length<2)return;const x=e.sets[e.sets.length-1],go=()=>{e.sets.pop();touch(s)};if(x.done||x.kg||x.reps||x.rpe)undoable('Serie borrada',[['sessions',s.date]],go);else{go();render()}},
  exmenu(el){const{ei}=idx(el),s=getSess(S.date);openSheet(`<h2>${esc(s.entries[ei].name)}</h2><div class="menu"><button data-m="rep">Reemplazar ejercicio</button><button data-m="up">Mover arriba</button><button data-m="down">Mover abajo</button><button class="dng" data-m="del">Quitar de esta sesión</button></div>`);
   $$('#sheetBody .menu button').forEach(b=>b.onclick=()=>{const m=b.dataset.m;closeSheet();
-   if(m==='rep')nameSheet('Reemplazar ejercicio',s.entries[ei].name,'Reemplazar',v=>{s.entries[ei].name=v;delete s.entries[ei].bw;touch(s);render()});
+   if(m==='rep')nameSheet('Reemplazar ejercicio',s.entries[ei].name,'Reemplazar',v=>{s.entries[ei].name=v;delete s.entries[ei].bw;delete s.entries[ei].step;touch(s);render()});
    else if(m==='del'){touch(s);undoable('Ejercicio quitado',[['sessions',s.date]],()=>{s.entries.splice(ei,1);touch(s)})}
    else{const j=ei+(m==='up'?-1:1);if(j>=0&&j<s.entries.length){[s.entries[ei],s.entries[j]]=[s.entries[j],s.entries[ei]];touch(s);render()}}})},
  addex(){const s=getSess(S.date);nameSheet('Agregar ejercicio','','Agregar',v=>{s.entries.push({id:uid(),name:v,rest:90,note:'',sets:rep(3,'N','','').map(x=>({t:'N',reps:'',kg:'',rpe:'',done:false,tr:'',trpe:''}))});touch(s);render()})},
@@ -212,7 +220,7 @@ view.addEventListener('change',e=>{const t=e.target;if(t.id==='progEx'){S.progEx
 function routineEdit(t){const d=rDay(t.dataset.d);if(!d)return;const f=t.dataset.r;
  if(f==='dname'){d.name=t.value;const l=$(`[data-dlabel="${d.id}"]`);if(l)l.textContent=t.value}else if(f==='wd')d.wd=t.value===''?null:+t.value;
  else if(f==='gex'||f==='gkg'||f==='greps'){if(f==='gex'){if(!t.value)d.goal=null;else if(!d.goal||d.goal.ex!==t.value)d.goal={ex:t.value,kg:'',reps:''}}else if(d.goal)d.goal[f.slice(1)]=t.value;syncGoal(d)}
- else{const x=rEx(d,t.dataset.e);if(!x)return;if(f==='name')x.name=t.value;else if(f==='rest')x.rest=num(t.value)||90;else if(f==='note')x.note=t.value;else if(f==='bw')x.bw=t.checked;else{const s=x.sets[+t.dataset.s];if(s)s[f]=t.value}}const gl=$(`[data-glabel="${d.id}"]`);if(gl)gl.textContent=goalLabel(d);saveRoutine()}
+ else{const x=rEx(d,t.dataset.e);if(!x)return;if(f==='name')x.name=t.value;else if(f==='rest')x.rest=num(t.value)||90;else if(f==='note')x.note=t.value;else if(f==='bw')x.bw=t.checked;else if(f==='step'){const v=num(t.value);if(v>0)x.step=v;else delete x.step}else{const s=x.sets[+t.dataset.s];if(s)s[f]=t.value}}const gl=$(`[data-glabel="${d.id}"]`);if(gl)gl.textContent=goalLabel(d);saveRoutine()}
 
 /* ---------- arranque ---------- */
 function render(){const y=scrollY;view.innerHTML=!S.loaded?'<p class="empty">Cargando tus datos…</p>':({hoy:viewHoy,rutina:viewRutina,progreso:viewProgreso,comida:viewComida})[S.tab]();

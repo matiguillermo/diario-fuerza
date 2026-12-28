@@ -55,7 +55,7 @@ const str = v => v == null ? '' : String(v).slice(0, 4000);
 const id = v => /^[\w-]{1,60}$/.test(String(v ?? '')) ? String(v) : uid();
 const type = v => ['N', 'T', 'B', 'C'].includes(v) ? v : 'N';
 const isDate = k => /^\d{4}-\d{2}-\d{2}$/.test(k) && addDays(k, 0) === k;
-const bwFlag = x => typeof x.bw === 'boolean' ? { bw: x.bw } : {};
+const bwFlag = x => ({ ...(typeof x.bw === 'boolean' ? { bw: x.bw } : {}), ...(num(x.step) > 0 ? { step: num(x.step) } : {}) });
 
 const readEx = x => ({ id: id(x.id), name: str(x.name) || 'Ejercicio', rest: num(x.rest) || 90, note: str(x.note), ...bwFlag(x), sets: arr(x.sets).filter(obj).map(s => ({ t: type(s.t), reps: str(s.reps), rpe: str(s.rpe) })) });
 function readDay(d) {
