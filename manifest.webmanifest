@@ -1,0 +1,2 @@
+{"name":"Diario de fuerza","short_name":"Fuerza","description":"Registro de entrenamiento y alimentación, sin internet.","lang":"es-CL","id":"./","start_url":"./","scope":"./","display":"standalone","orientation":"portrait","background_color":"#0f1317","theme_color":"#0f1317","categories":["health","fitness"],
+"icons":[{"src":"icons/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icons/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"icons/maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}

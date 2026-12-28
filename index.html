@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Diario de fuerza</title>
+<meta name="description" content="Registro de entrenamiento y alimentación que funciona sin internet y guarda los datos en tu dispositivo.">
+<meta name="theme-color" content="#eceff2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1317" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Fuerza">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header class="top"><div class="brand">Diario de fuerza</div><div class="save" id="save" role="status"></div><button class="icon" data-act="data" aria-label="Datos y respaldo"><svg viewBox="0 0 24 24"><path d="M12 3v11M8 7l4-4 4 4M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg></button></header>
+  <div id="banner"></div>
+  <main id="view"></main>
+</div>
+<nav class="tabs" aria-label="Secciones"><div>
+  <button class="tab" data-act="tab" data-t="hoy"><svg viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>Hoy</button>
+  <button class="tab" data-act="tab" data-t="rutina"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Rutina</button>
+  <button class="tab" data-act="tab" data-t="progreso"><svg viewBox="0 0 24 24"><path d="M3 20h18M6 20v-7M12 20V5M18 20v-10"/></svg>Progreso</button>
+  <button class="tab" data-act="tab" data-t="comida"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 2-3 5-3 8h3v10"/></svg>Comida</button>
+</div></nav>
+<div id="rest" hidden><div><small id="rLabel"></small><b id="rTime">0:00</b></div><div><button data-act="rest30">+30 s</button><button data-act="restoff">Listo</button></div></div>
+<div class="sheet" id="sheet" hidden><div class="bg" data-act="closesheet"></div><div class="card" role="dialog" aria-modal="true" id="sheetBody"></div></div>
+<div id="toast" hidden></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<noscript>Esta app necesita JavaScript.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
