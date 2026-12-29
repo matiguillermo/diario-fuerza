@@ -71,3 +71,8 @@ test('CSV: coma decimal, comillas y fórmulas neutralizadas', () => {
   const s = ses('2026-01-05', 'd1', 'Pull', [set('22,5', 5)]); s.notes = '=1+1;"a"';
   assert.ok(D.setsCsv({ x: s }).includes('Normal;22,5;5;;"\'=1+1;""a"""'));
 });
+test('una serie "no la hice" no cuenta y el cierre sobrevive al respaldo', () => {
+  const s = { ...ses('2026-01-05', 'd1', 'Pull', [set(50, 5, { done: true }), set('', '', { skip: true }), set(40, 8, { skip: true, done: true })]), ended: true, goal: null };
+  assert.equal(C.work(s).length, 1); assert.equal(C.planned(s), 3); assert.equal(C.isTodo(s.entries[0].sets[1]), false);
+  assert.deepEqual(D.readBackup(JSON.stringify({ sessions: { '2026-01-05': s } })).data.sessions['2026-01-05'], s);
+});

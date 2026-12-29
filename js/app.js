@@ -1,4 +1,4 @@
-import { uid, clone, pad, keyOf, addDays, wdOf, num, fmt, norm, work, planned, vol, isPerf, isWork, isBw, bwAt, best, prevSet, goalSnap, goalMark, goalTxt, goalSets, goalMet, dayOf as dayIn, planFor, stepOf, suggestAll, nextSet } from './calc.js';
+import { uid, clone, pad, keyOf, addDays, wdOf, num, fmt, norm, work, planned, vol, isPerf, isTodo, isWork, isBw, bwAt, best, prevSet, goalSnap, goalMark, goalTxt, goalSets, goalMet, dayOf as dayIn, planFor, stepOf, suggestAll, nextSet } from './calc.js';
 import { rep, X, defaultRoutine, defaultProfile, carryGoals, REFS, refMatch, FOODS, MEALS, makeBackup, readBackup, mergeData, replaceData, setsCsv, foodCsv } from './data.js';
 import { Store, persist } from './store.js';
 
@@ -52,13 +52,13 @@ function syncGoal(d){const s=S.sessions[todayKey()];if(s&&dayOf(s)===d){s.goal=g
 function sugFor(e,date){if(date<todayKey())return suggestAll({...e,sets:[]},[],date,0);const past=history(e.name).filter(h=>h.date<date).reverse().slice(0,2);return suggestAll(e,past,date,isBw(e)?bwAt(S.body,date)||0:0)}
 const kgIn=kg=>kg>0?String(Math.round(kg*100)/100).replace('.',','):'';
 /* Ajuste para la serie si según lo hecho hoy en el mismo ejercicio */
-function adj(e,si,s){if(s.date<todayKey())return null;const g=s.goal,mine=g&&norm(g.name)===norm(e.name),i=s.entries.indexOf(e),rest=s.entries.slice(i+1).filter(o=>o.sets.some(x=>!isPerf(x)));
+function adj(e,si,s){if(s.ended||s.date<todayKey())return null;const g=s.goal,mine=g&&norm(g.name)===norm(e.name),i=s.entries.indexOf(e),rest=s.entries.slice(i+1).filter(o=>o.sets.some(isTodo));
  return nextSet(e,si,{bw:isBw(e)?bwAt(S.body,s.date):0,goal:mine?g:null,met:mine&&goalMet(s),later:g&&!mine&&!goalMet(s)&&rest.some(o=>norm(o.name)===norm(g.name))?g.name:null,next:rest[0]&&rest[0].name})}
 const loadTxt=(e,g)=>(g.kg>0?fmt(g.kg,2)+' kg':isBw(e)?'peso corporal':'la misma carga')+' × '+g.reps;
-const nextTodo=(e,i)=>e.sets.findIndex((x,j)=>j>i&&x.t!=='C'&&!isPerf(x));
+const nextTodo=(e,i)=>e.sets.findIndex((x,j)=>j>i&&x.t!=='C'&&isTodo(x));
 const RPES=[6,7,8,9,10];
 /* Aviso bajo la última serie hecha: pide el RPE con un toque y dice qué hacer en la siguiente. */
-function adjBox(e,si,s){const j=nextTodo(e,si),a=j<0?null:adj(e,j,s),x=e.sets[si],ask=num(x.rpe)==null&&num(x.reps)>0&&s.date>=todayKey();
+function adjBox(e,si,s){const j=nextTodo(e,si),a=j<0?null:adj(e,j,s),x=e.sets[si],ask=num(x.rpe)==null&&num(x.reps)>0&&s.date>=todayKey()&&!s.ended;
  if(ask)return `<div class="sug ask" data-si="${si}"><b>¿Qué RPE fue la serie ${si+1}?</b><span class="rpes">${RPES.map(r=>`<button data-act="rpe" data-v="${r}">${r}</button>`).join('')}</span>${a?`<span>${a.dir==='down'?esc(a.why)+' Baja a '+esc(loadTxt(e,a))+'.':'Con el RPE te digo si subir, mantener o bajar.'}</span>`:''}</div>`;
  return a?`<p class="sug ${a.dir}"><b>${SIGN[a.dir][0]} Serie ${j+1}: ${SIGN[a.dir][1].toLowerCase()} ${esc(loadTxt(e,a))}</b> ${esc(a.why)}</p>`:''}
 const lastDone=e=>{const i=e.sets.findLastIndex(x=>isWork(x));return i>=0&&(e.sets[i].done||num(e.sets[i].rpe)!=null)?i:-1};
@@ -85,13 +85,29 @@ function viewHoy(){const date=S.date,s=getSess(date),done=work(s).length,total=p
  <div class="chips" aria-label="Sesión">${chips}</div>
  ${goalCard(s)}
  <div class="card"><div class="prog"><span>Series hechas <b id="pDone">${done}</b> de ${total}</span><span>Volumen <b id="pVol">${fmt(vol(s),0)}</b> kg</span></div><div class="bar"><i id="pBar" style="width:${total?Math.min(100,done/total*100):0}%"></i></div></div>
- ${s.entries.map((e,i)=>entryCard(e,i,date)).join('')||'<p class="empty">Sesión libre sin ejercicios. Agrega el primero.</p>'}
- <button class="btn ghost" style="width:100%;margin-bottom:12px" data-act="addex">+ Ejercicio</button>
+ ${s.ended?endedCard(s):(s.entries.map((e,i)=>entryCard(e,i,date)).join('')||'<p class="empty">Sesión libre sin ejercicios. Agrega el primero.</p>')+'<button class="btn ghost" style="width:100%;margin-bottom:12px" data-act="addex">+ Ejercicio</button>'}
  <div class="card"><label class="f" style="margin:0">Notas de la sesión<textarea id="sNotes" placeholder="Cómo te sentiste, sueño, molestias…">${esc(s.notes||'')}</textarea></label></div>
+ ${s.ended||!s.entries.length?'':'<button class="btn" style="width:100%;margin-bottom:12px" data-act="finish">Terminar sesión</button>'}
  ${S.sessions[date]?'<button class="btn danger small" data-act="delsess">Borrar esta sesión</button>':''}`}
+/* ---------- cierre de la sesión ---------- */
+const missed=s=>s.entries.reduce((a,e)=>a+e.sets.filter(x=>x.t!=='C'&&!isPerf(x)).length,0);
+/* Una línea por ejercicio: lo hecho y cuántas series quedaron sin hacer */
+const recap=s=>s.entries.map(e=>{const w=e.sets.filter(isWork),m=e.sets.filter(x=>x.t!=='C'&&!isPerf(x)).length;return `<div class="recap"><b>${esc(e.name)}</b><span>${w.length?esc(w.map(setTxt).join(' · ')):'No lo hice'}${w.length&&m?` · <em>${m} sin hacer</em>`:''}</span></div>`}).join('');
+const endedCard=s=>`<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Sesión terminada</h2><button class="btn ghost small" data-act="reopen">Reabrir</button></div>${recap(s)}</div>`;
+function finishSheet(s){const n=work(s).length,m=missed(s),r=s.entries.flatMap(e=>e.sets.filter(isWork)).filter(x=>num(x.rpe)==null).length,un=(k,a,b)=>k===1?a:b;
+ if(!n)return openSheet('<h2>Terminar sesión</h2><p class="sub">Todavía no registras ninguna serie. Marca al menos una con ✓ para poder terminar.</p><div class="actions"><button class="btn" data-act="closesheet">Volver</button></div>');
+ openSheet(`<h2>Terminar sesión</h2><div class="tiles"><div class="tile"><b>${n}</b><span>de ${planned(s)} series</span></div><div class="tile"><b>${fmt(vol(s),0)}</b><span>kg de volumen</span></div><div class="tile"><b>${s.goal?(goalMet(s)?'Sí':'No'):'–'}</b><span>Objetivo</span></div></div>${recap(s)}
+ ${m?`<p class="sub" style="margin-top:12px">${m} ${un(m,'serie queda','series quedan')} como no ${un(m,'hecha','hechas')}. No ${un(m,'suma','suman')} en tu progreso.</p>`:''}${r?`<p class="sub" style="margin-top:12px">${r} ${un(r,'serie está','series están')} sin RPE. Si lo anotas, la próxima sugerencia será más precisa.</p>`:''}
+ <div class="actions"><button class="btn ghost" data-act="closesheet">Volver</button><button class="btn" id="endOk">Terminar</button></div>`);
+ $('#endOk').onclick=()=>{s.ended=true;touch(s);stopRest();closeSheet();render();scrollTo(0,0)}}
+function setSheet(e,si,s){const x=e.sets[si],names={N:'Normal',T:'Top set',B:'Back-off',C:'Calentamiento'},has=isPerf(x)||x.kg||x.rpe;
+ openSheet(`<h2>${esc(e.name)} · serie ${si+1}</h2><p class="lbl">Tipo</p><div class="chips wrap">${TAGS.map(t=>`<button class="chip ${x.t===t?'on':''}" data-t="${t}">${names[t]}</button>`).join('')}</div><div class="stack">${x.skip?'<button class="btn" id="sBack">Sí la voy a hacer</button>':`<button class="btn" id="sSkip">No la hice</button>`}${has?'<button class="btn ghost" id="sClear">Borrar lo anotado</button>':''}<button class="btn ghost" data-act="closesheet">Cerrar</button></div>`);
+ const run=fn=>{closeSheet();fn();touch(s);restNext(e,s);render()},wipe=()=>{Object.assign(x,{kg:'',reps:'',rpe:'',done:false});delete x.auto;delete x.skip},safe=(msg,fn)=>{closeSheet();if(has)undoable(msg,[['sessions',s.date]],()=>{fn();touch(s)});else{fn();touch(s);render()}restNext(e,s)};
+ $$('#sheetBody .chip').forEach(b=>b.onclick=()=>run(()=>{x.t=b.dataset.t}));
+ if($('#sBack'))$('#sBack').onclick=()=>run(()=>{delete x.skip});if($('#sSkip'))$('#sSkip').onclick=()=>safe('Serie sin hacer',()=>{wipe();x.skip=true});if($('#sClear'))$('#sClear').onclick=()=>safe('Serie borrada',wipe)}
 function entryCard(e,ei,date){const last=lastFor(e.name,date),sug=sugFor(e,date);
  const cur=getSess(date),ld=lastDone(e),box=ld>=0?adjBox(e,ld,cur):'';
- const rows=e.sets.map((x,si)=>{const ph=hint(e,si,date,sug);return `<div class="srow ${x.done?'done':''}" data-si="${si}"><button class="tag ${x.t}" data-act="tag" aria-label="Tipo de serie">${x.t==='N'?si+1:x.t}</button>
+ const rows=e.sets.map((x,si)=>{const ph=hint(e,si,date,sug);return x.skip?`<div class="srow skip" data-si="${si}"><button class="tag ${x.t}" data-act="tag" aria-label="Opciones de la serie ${si+1}">${x.t==='N'?si+1:x.t}</button><span>No la hice</span><button class="btn ghost small" data-act="unskip">Hacerla</button></div>${si===ld?box:''}`:`<div class="srow ${x.done?'done':''}" data-si="${si}"><button class="tag ${x.t}" data-act="tag" aria-label="Opciones de la serie ${si+1}">${x.t==='N'?si+1:x.t}</button>
   <input data-f="kg" inputmode="decimal" placeholder="${esc(ph.kg)}" value="${esc(x.kg)}" aria-label="Kilos serie ${si+1}"><input data-f="reps" inputmode="numeric" placeholder="${esc(ph.reps||x.tr||'')}" value="${esc(x.reps)}" aria-label="Repeticiones serie ${si+1}"><input data-f="rpe" inputmode="decimal" placeholder="${esc(x.trpe||'')}" value="${esc(x.rpe)}" aria-label="RPE serie ${si+1}">
   <button class="chk" data-act="done" aria-pressed="${!!x.done}" aria-label="Serie hecha">✓</button></div>${si===ld?box:''}`}).join('');
  return `<section class="card ex" data-ei="${ei}"><header><h3>${esc(e.name)}</h3><button class="icon" data-act="exmenu" aria-label="Opciones del ejercicio">⋯</button></header>
@@ -192,15 +208,18 @@ const A={
  pickday(el){const s=getSess(S.date),id=el.dataset.d||null;if(id===(dayOf(s)?.id??null)&&!s.unassigned)return;
   const go=()=>{const ns=buildSession(S.date,rDay(id));ns.notes=s.notes||'';if(S.sessions[S.date]){S.sessions[S.date]=ns;S.drafts={};save('sessions',S.date)}else{S.drafts[S.date]=ns;render()}};
   S.sessions[S.date]?undoable('Sesión cambiada',[['sessions',S.date]],go):go()},
- tag(el){const{ei,si}=idx(el),s=getSess(S.date),x=s.entries[ei].sets[si];x.t=TAGS[(TAGS.indexOf(x.t)+1)%4];touch(s);render()},
+ tag(el){const{ei,si}=idx(el),s=getSess(S.date);setSheet(s.entries[ei],si,s)},
+ unskip(el){const{ei,si}=idx(el),s=getSess(S.date);delete s.entries[ei].sets[si].skip;touch(s);render()},
+ finish(){finishSheet(getSess(S.date))},reopen(){const s=getSess(S.date);delete s.ended;touch(s);render()},
  done(el){const{ei,si}=idx(el),s=getSess(S.date),e=s.entries[ei],x=e.sets[si];x.done=!x.done;
-  if(x.done){const ph=hint(e,si,S.date);if(!x.kg)x.kg=ph.kg;if(!x.reps)x.reps=ph.reps||(/^\d+$/.test(x.tr)?x.tr:'');startRest(e.rest||90,e.name)}touch(s);restNext(e,s);render()},
+  if(x.done){const ph=hint(e,si,S.date);const kg=x.kg?'':ph.kg,reps=x.reps?'':ph.reps||(/^\d+$/.test(x.tr)?x.tr:'');if(kg)x.kg=kg;if(reps)x.reps=reps;if(kg||reps)x.auto={kg,reps};startRest(e.rest||90,e.name)}else{/* al desmarcar se va lo que puso la app, no lo que escribió la persona */const a=x.auto||{};if(a.kg&&x.kg===a.kg)x.kg='';if(a.reps&&x.reps===a.reps)x.reps='';if(!x.reps)x.rpe='';delete x.auto;stopRest()}touch(s);restNext(e,s);render()},
  rpe(el){const s=getSess(S.date),e=s.entries[+el.closest('.ex').dataset.ei];e.sets[+el.closest('.ask').dataset.si].rpe=el.dataset.v;touch(s);restNext(e,s);render()},
  addset(el){const{ei}=idx(el),s=getSess(S.date),e=s.entries[ei],l=e.sets[e.sets.length-1];e.sets.push({t:'N',reps:'',kg:'',rpe:'',done:false,tr:l?l.tr:'',trpe:l?l.trpe:''});touch(s);render()},
  rmset(el){const{ei}=idx(el),s=getSess(S.date),e=s.entries[ei];if(e.sets.length<2)return;const x=e.sets[e.sets.length-1],go=()=>{e.sets.pop();touch(s)};if(x.done||x.kg||x.reps||x.rpe)undoable('Serie borrada',[['sessions',s.date]],go);else{go();render()}},
- exmenu(el){const{ei}=idx(el),s=getSess(S.date);openSheet(`<h2>${esc(s.entries[ei].name)}</h2><div class="menu"><button data-m="rep">Reemplazar ejercicio</button><button data-m="up">Mover arriba</button><button data-m="down">Mover abajo</button><button class="dng" data-m="del">Quitar de esta sesión</button></div>`);
+ exmenu(el){const{ei}=idx(el),s=getSess(S.date);openSheet(`<h2>${esc(s.entries[ei].name)}</h2><div class="menu"><button data-m="rep">Reemplazar ejercicio</button><button data-m="up">Mover arriba</button><button data-m="down">Mover abajo</button>${s.entries[ei].sets.some(isTodo)?`<button data-m="skip">${s.entries[ei].sets.some(isPerf)?'No haré las series que faltan':'No haré este ejercicio hoy'}</button>`:''}<button class="dng" data-m="del">Quitar de esta sesión</button></div>`);
   $$('#sheetBody .menu button').forEach(b=>b.onclick=()=>{const m=b.dataset.m;closeSheet();
    if(m==='rep')nameSheet('Reemplazar ejercicio',s.entries[ei].name,'Reemplazar',v=>{s.entries[ei].name=v;delete s.entries[ei].bw;delete s.entries[ei].step;touch(s);render()});
+   else if(m==='skip'){touch(s);undoable('Series sin hacer',[['sessions',s.date]],()=>{s.entries[ei].sets.filter(isTodo).forEach(x=>{x.skip=true;x.kg=x.rpe='';delete x.auto});touch(s)})}
    else if(m==='del'){touch(s);undoable('Ejercicio quitado',[['sessions',s.date]],()=>{s.entries.splice(ei,1);touch(s)})}
    else{const j=ei+(m==='up'?-1:1);if(j>=0&&j<s.entries.length){[s.entries[ei],s.entries[j]]=[s.entries[j],s.entries[ei]];touch(s);render()}}})},
  addex(){const s=getSess(S.date);nameSheet('Agregar ejercicio','','Agregar',v=>{s.entries.push({id:uid(),name:v,rest:90,note:'',sets:rep(3,'N','','').map(x=>({t:'N',reps:'',kg:'',rpe:'',done:false,tr:'',trpe:''}))});touch(s);render()})},

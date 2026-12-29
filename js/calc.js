@@ -11,7 +11,8 @@ export const fmt = (n, d = 1) => n == null ? '–' : (Math.round(n * 10 ** d) / 
 export const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 /* ---------- series ---------- */
-export const isPerf = s => !!s.done || (num(s.reps) || 0) > 0;
+export const isPerf = s => !s.skip && (!!s.done || (num(s.reps) || 0) > 0); // skip = "no la hice"
+export const isTodo = s => !s.skip && !isPerf(s);
 export const isWork = s => isPerf(s) && s.t !== 'C'; // el calentamiento no suma series, volumen, marcas ni objetivos
 export const work = s => (s.entries || []).flatMap(e => e.sets.filter(isWork));
 export const planned = s => (s.entries || []).reduce((a, e) => a + e.sets.filter(x => x.t !== 'C').length, 0);

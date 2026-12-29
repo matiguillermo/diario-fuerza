@@ -100,3 +100,5 @@ details summary{cursor:pointer;font-size:14px;color:var(--muted);padding:8px 0}
 #rNext{display:block;font-weight:600;font-size:14px;margin-top:2px}#rNext:empty{display:none}#rest button{min-height:44px;flex:none}
 .sug.ask span{display:block}.sug.ask .rpes{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0}.rpes button{min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font:700 22px var(--display);color:var(--ink);cursor:pointer}
 .srow+.sug{margin:0 0 10px}
+.srow .tag{height:46px}.srow.skip{grid-template-columns:36px 1fr auto;color:var(--muted);font-size:14px}.srow.skip .btn{min-height:44px;color:var(--ink)}.srow.skip .tag{opacity:.55}
+.recap{border-top:1px solid var(--line);padding:9px 0;font-size:14px}.card .recap:first-of-type{margin-top:10px}.recap b,.recap span{display:block}.recap span{color:var(--muted);font-variant-numeric:tabular-nums}.recap em{font-style:normal;color:var(--accent)}

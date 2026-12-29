@@ -65,7 +65,8 @@ function readDay(d) {
 function readSession(s, date) {
   const out = { date, dayId: s.dayId == null ? null : id(s.dayId), name: str(s.name) || 'Sesión', notes: str(s.notes),
     entries: arr(s.entries).filter(obj).map(e => ({ id: id(e.id), name: str(e.name) || 'Ejercicio', rest: num(e.rest) || 90, note: str(e.note), ...bwFlag(e),
-      sets: arr(e.sets).filter(obj).map(x => ({ t: type(x.t), kg: str(x.kg), reps: str(x.reps), rpe: str(x.rpe), done: !!x.done, tr: str(x.tr), trpe: str(x.trpe) })) })) };
+      sets: arr(e.sets).filter(obj).map(x => ({ t: type(x.t), kg: str(x.kg), reps: str(x.reps), rpe: str(x.rpe), done: !!x.done, tr: str(x.tr), trpe: str(x.trpe), ...(x.skip === true ? { skip: true } : {}), ...(obj(x.auto) ? { auto: { kg: str(x.auto.kg), reps: str(x.auto.reps) } } : {}) })) })) };
+  if (s.ended === true) out.ended = true;
   if (s.goal !== undefined) { const g = obj(s.goal); out.goal = g ? { name: str(g.name), kg: str(g.kg), reps: str(g.reps) } : null; }
   return out;
 }
