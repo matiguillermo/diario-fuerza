@@ -141,3 +141,61 @@ export function suggestAll(e, past, date, bw) {
   e.sets.forEach(s => { const k = s.t + '|' + (s.tr ?? ''); if (!seen.has(k)) { const g = suggest(e, s, past, date, bw); seen.set(k, g && { t: s.t, ...g }); } });
   return { of: s => seen.get(s.t + '|' + (s.tr ?? '')) || null, list: [...seen.values()].filter(Boolean) };
 }
+
+/* ---------- ajuste entre series ---------- */
+const FATIGUE = .01; // capacidad que se pierde de una serie a la siguiente con el descanso completo
+/* Qué usar en la serie `j` según la última serie de trabajo hecha antes (`i`).
+   Estima las reps posibles en el RPE meta (Epley + reps en reserva) y busca caer dentro del rango sin pasarse.
+   ctx: bw (peso corporal; null si es lastrado y no se sabe, 0 si es carga externa), goal {kg, reps} si el objetivo es de este ejercicio,
+   met (ya cumplido), later (nombre del ejercicio del objetivo si viene después), next (nombre del ejercicio que sigue). */
+export function nextSet(e, j, ctx = {}) {
+  const s = e.sets[j]; let i = j - 1;
+  while (i >= 0 && !isWork(e.sets[i])) i--;
+  const d = e.sets[i], reps = d && num(d.reps);
+  if (!d || s.t === 'C' || !(reps > 0)) return null;
+  const { bw = 0, goal, met, later, next } = ctx, kg = Math.max(0, num(d.kg) || 0), rpe = num(d.rpe), step = stepOf(e);
+  const [lo, hi] = range(s.tr) || [reps, reps], tgt = range(s.trpe)?.[1] ?? 8, same = d.t === s.t && String(d.tr ?? '') === String(s.tr ?? '');
+  const care = next ? ` y llegas mejor a ${next}` : '', target = String(s.tr || lo), base = { from: i, to: j };
+  const out = (dir, k, why, r = target, fill = String(lo)) => ({ ...base, dir, kg: Math.max(0, Math.round(k * 100) / 100), reps: r, fill, why });
+  const keep = (why, r) => out('keep', kg, why, r, String(reps));
+
+  if (rpe == null) {
+    if (!same) return null;
+    return { ...(reps < lo && kg > 0 && !isTech(e) ? out('down', kg - step, `Hiciste ${reps} reps, bajo la meta.`) : keep('')), ask: true };
+  }
+  const can = Math.min(10, Math.max(0, 10 - rpe)) + reps;                  // reps al fallo con esta carga
+  const fit = can - FATIGUE * (30 + can) - (10 - tgt);                    // reps que saldrían ahora en el RPE meta
+  if (isTech(e)) {
+    if (rpe <= tgt) return keep('Técnica limpia, lejos del fallo.');
+    return kg > 0 ? out('down', kg - step, `RPE ${fmt(rpe)} y la meta es ${fmt(tgt)}. Aléjate del fallo.`) : keep(`RPE ${fmt(rpe)} y la meta es ${fmt(tgt)}. Usa una versión más fácil o deja el ejercicio aquí.`);
+  }
+  const known = bw != null && kg + bw > 0, max = known ? (kg + bw) * (1 + can / 30) * (1 - FATIGUE) : 0;
+  const load = r => max / (1 + (r + 10 - tgt) / 30) - bw, repsAt = k => 30 * (max / (k + bw) - 1) - (10 - tgt); // carga para r reps, y reps con k kilos
+
+  if (!same) { // del top set al back-off
+    if (!known) return null;
+    const k = Math.max(0, Math.round(load((lo + hi) / 2) / step) * step);
+    return out(k > kg ? 'up' : k < kg ? 'down' : 'keep', k, `Calculado desde tu serie de ${fmt(kg, 2)} kg × ${reps} a RPE ${fmt(rpe)}.`);
+  }
+  if (fit < lo - .6) {
+    const why = rpe > tgt ? `RPE ${fmt(rpe)} y la meta es ${fmt(tgt)}. Así cumples las reps${care}.` : `Con esta carga no llegas a ${lo} reps. Así las cumples${care}.`;
+    if (!kg) return keep(`Baja las reps${care}.`, String(Math.max(1, Math.floor(fit))));
+    if (!known) return out('down', kg - step, why);
+    const n = Math.max(1, Math.round((kg - load(lo)) / step)), cap = Math.max(1, Math.floor((kg + bw) * .1 / step));
+    return out('down', kg - Math.min(n, cap) * step, why);
+  }
+  if (goal && !met && known) { // intenta el objetivo si sale sin pasarse del RPE
+    const g = goalNums(goal);
+    if (g.kg > kg && g.reps >= lo && g.reps <= hi && g.kg - kg <= Math.max(step, (kg + bw) * .05) && repsAt(g.kg) >= g.reps - .75) return out('up', g.kg, 'Con esta serie cumples tu objetivo de hoy.', String(g.reps), String(g.reps));
+  }
+  if (fit > hi + 1 && rpe <= tgt) {
+    if (met) return keep(`Objetivo cumplido. Mantén${care}.`);
+    if (later) return keep(`Te sobró, pero tu objetivo es ${later} y viene después. Guarda energía.`);
+    if (!kg && !isBw(e)) return keep('Te sobró. Haz una versión más difícil o más lenta.');
+    if (!known) return out('up', kg + step, 'Te quedaron reps de sobra.');
+    const n = Math.max(1, Math.round((load(hi) - kg) / step)), cap = Math.max(1, Math.floor((kg + bw) * .05 / step)), k = kg + Math.min(n, cap) * step;
+    if (repsAt(k) >= lo - .6) return out('up', k, 'Te quedaron reps de sobra.');
+    return keep('Te sobró, pero el salto de carga es muy grande. Suma reps.');
+  }
+  return keep(rpe > tgt ? 'Vas justo, pero dentro de la meta.' : 'Vas en la meta.');
+}

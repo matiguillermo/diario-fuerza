@@ -1,4 +1,4 @@
-import { uid, clone, pad, keyOf, addDays, wdOf, num, fmt, norm, work, planned, vol, isPerf, isWork, isBw, bwAt, best, prevSet, goalSnap, goalMark, goalTxt, goalSets, goalMet, dayOf as dayIn, planFor, stepOf, suggestAll } from './calc.js';
+import { uid, clone, pad, keyOf, addDays, wdOf, num, fmt, norm, work, planned, vol, isPerf, isWork, isBw, bwAt, best, prevSet, goalSnap, goalMark, goalTxt, goalSets, goalMet, dayOf as dayIn, planFor, stepOf, suggestAll, nextSet } from './calc.js';
 import { rep, X, defaultRoutine, defaultProfile, carryGoals, REFS, refMatch, FOODS, MEALS, makeBackup, readBackup, mergeData, replaceData, setsCsv, foodCsv } from './data.js';
 import { Store, persist } from './store.js';
 
@@ -38,7 +38,8 @@ function undoable(msg,refs,fn){const old=refs.map(([k,i])=>{const v=getData(k,i)
 const setTxt=x=>(num(x.kg)?fmt(num(x.kg),2):'pc')+'×'+(x.reps||'?')+(x.rpe?' @'+x.rpe:'');
 function lastFor(name,date){const n=norm(name);let best=null;for(const k of Object.keys(S.sessions)){if(k>=date)continue;const en=(S.sessions[k].entries||[]).find(x=>norm(x.name)===n&&x.sets.some(isWork));if(en&&(!best||k>best.date))best={date:k,sets:en.sets.filter(isPerf)}}return best}
 function history(name){const n=norm(name),out=[];Object.keys(S.sessions).sort().forEach(k=>{const en=(S.sessions[k].entries||[]).find(x=>norm(x.name)===n);if(!en)return;const sets=en.sets.filter(isWork);if(sets.length)out.push({date:k,sets,name:en.name,bw:en.bw})});return out}
-function targetTxt(sets){const g=[];sets.forEach(s=>{const l=g[g.length-1];if(l&&l.t===s.t&&l.reps===s.reps&&l.rpe===s.rpe)l.n++;else g.push({t:s.t,reps:s.reps||s.tr,rpe:s.rpe||s.trpe,n:1})});return g.map(x=>(x.t==='T'?'T ':x.t==='B'?'B ':x.t==='C'?'C ':'')+x.n+'×'+(x.reps||'?')+(x.rpe?' @'+x.rpe:'')).join(' · ')}
+/* En una sesión la meta es tr/trpe; en la rutina, reps/rpe. Lo registrado no cambia la meta. */
+function targetTxt(sets){const g=[];sets.forEach(s=>{const x={t:s.t,reps:s.tr??s.reps,rpe:s.trpe??s.rpe},l=g[g.length-1];if(l&&l.t===x.t&&l.reps===x.reps&&l.rpe===x.rpe)l.n++;else g.push({...x,n:1})});return g.map(x=>(x.t==='N'?'':x.t+' ')+x.n+'×'+(x.reps||'?')+(x.rpe?' @'+x.rpe:'')).join(' · ')}
 
 /* ---------- objetivo diario ---------- */
 const dayOf=s=>dayIn(S.routine,s);
@@ -50,8 +51,21 @@ function syncGoal(d){const s=S.sessions[todayKey()];if(s&&dayOf(s)===d){s.goal=g
 /* ---------- sugerencia de carga ---------- */
 function sugFor(e,date){if(date<todayKey())return suggestAll({...e,sets:[]},[],date,0);const past=history(e.name).filter(h=>h.date<date).reverse().slice(0,2);return suggestAll(e,past,date,isBw(e)?bwAt(S.body,date)||0:0)}
 const kgIn=kg=>kg>0?String(Math.round(kg*100)/100).replace('.',','):'';
-/* Lo que se muestra en gris y se autocompleta al marcar: la sugerencia o, si no hay, la última vez. */
-function hint(e,si,date,sug=sugFor(e,date)){const x=e.sets[si],g=sug.of(x);if(g)return{kg:kgIn(g.kg),reps:g.fill};const l=lastFor(e.name,date),p=prevSet(l&&l.sets,e.sets,si);return{kg:p?p.kg||'':'',reps:(p&&p.reps)||''}}
+/* Ajuste para la serie si según lo hecho hoy en el mismo ejercicio */
+function adj(e,si,s){if(s.date<todayKey())return null;const g=s.goal,mine=g&&norm(g.name)===norm(e.name),i=s.entries.indexOf(e),rest=s.entries.slice(i+1).filter(o=>o.sets.some(x=>!isPerf(x)));
+ return nextSet(e,si,{bw:isBw(e)?bwAt(S.body,s.date):0,goal:mine?g:null,met:mine&&goalMet(s),later:g&&!mine&&!goalMet(s)&&rest.some(o=>norm(o.name)===norm(g.name))?g.name:null,next:rest[0]&&rest[0].name})}
+const loadTxt=(e,g)=>(g.kg>0?fmt(g.kg,2)+' kg':isBw(e)?'peso corporal':'la misma carga')+' × '+g.reps;
+const nextTodo=(e,i)=>e.sets.findIndex((x,j)=>j>i&&x.t!=='C'&&!isPerf(x));
+const RPES=[6,7,8,9,10];
+/* Aviso bajo la última serie hecha: pide el RPE con un toque y dice qué hacer en la siguiente. */
+function adjBox(e,si,s){const j=nextTodo(e,si),a=j<0?null:adj(e,j,s),x=e.sets[si],ask=num(x.rpe)==null&&num(x.reps)>0&&s.date>=todayKey();
+ if(ask)return `<div class="sug ask" data-si="${si}"><b>¿Qué RPE fue la serie ${si+1}?</b><span class="rpes">${RPES.map(r=>`<button data-act="rpe" data-v="${r}">${r}</button>`).join('')}</span>${a?`<span>${a.dir==='down'?esc(a.why)+' Baja a '+esc(loadTxt(e,a))+'.':'Con el RPE te digo si subir, mantener o bajar.'}</span>`:''}</div>`;
+ return a?`<p class="sug ${a.dir}"><b>${SIGN[a.dir][0]} Serie ${j+1}: ${SIGN[a.dir][1].toLowerCase()} ${esc(loadTxt(e,a))}</b> ${esc(a.why)}</p>`:''}
+const lastDone=e=>{const i=e.sets.findLastIndex(x=>isWork(x));return i>=0&&(e.sets[i].done||num(e.sets[i].rpe)!=null)?i:-1};
+/* Repite el ajuste en la barra de descanso, que siempre está a la vista */
+function restNext(e,s){const i=lastDone(e),j=i<0?-1:nextTodo(e,i),a=j<0?null:adj(e,j,s);$('#rNext').textContent=a&&!a.ask?`${SIGN[a.dir][0]} Serie ${j+1}: ${loadTxt(e,a)}`:''}
+/* Lo que se muestra en gris y se autocompleta al marcar: el ajuste de hoy, la sugerencia de la semana o la última vez. */
+function hint(e,si,date,sug=sugFor(e,date)){const x=e.sets[si],a=adj(e,si,getSess(date));if(a)return{kg:kgIn(a.kg),reps:a.fill};const g=sug.of(x);if(g)return{kg:kgIn(g.kg),reps:g.fill};const l=lastFor(e.name,date),p=prevSet(l&&l.sets,e.sets,si);return{kg:p?p.kg||'':'',reps:(p&&p.reps)||''}}
 const SIGN={up:['↑','Sube a'],keep:['=','Mantén'],down:['↓','Baja a']},GROUP={T:'Top set',B:'Back-off',N:'Series'};
 const sugTxt=(sug,e)=>sug.list.map(g=>`<p class="sug ${g.dir}"><b>${SIGN[g.dir][0]} ${sug.list.length>1?GROUP[g.t]+': '+SIGN[g.dir][1].toLowerCase():SIGN[g.dir][1]} ${g.kg>0?fmt(g.kg,2)+' kg':isBw(e)?'peso corporal':'la carga'} × ${esc(g.reps)}</b> ${esc(g.why)}</p>`).join('');
 
@@ -76,11 +90,12 @@ function viewHoy(){const date=S.date,s=getSess(date),done=work(s).length,total=p
  <div class="card"><label class="f" style="margin:0">Notas de la sesión<textarea id="sNotes" placeholder="Cómo te sentiste, sueño, molestias…">${esc(s.notes||'')}</textarea></label></div>
  ${S.sessions[date]?'<button class="btn danger small" data-act="delsess">Borrar esta sesión</button>':''}`}
 function entryCard(e,ei,date){const last=lastFor(e.name,date),sug=sugFor(e,date);
+ const cur=getSess(date),ld=lastDone(e),box=ld>=0?adjBox(e,ld,cur):'';
  const rows=e.sets.map((x,si)=>{const ph=hint(e,si,date,sug);return `<div class="srow ${x.done?'done':''}" data-si="${si}"><button class="tag ${x.t}" data-act="tag" aria-label="Tipo de serie">${x.t==='N'?si+1:x.t}</button>
   <input data-f="kg" inputmode="decimal" placeholder="${esc(ph.kg)}" value="${esc(x.kg)}" aria-label="Kilos serie ${si+1}"><input data-f="reps" inputmode="numeric" placeholder="${esc(ph.reps||x.tr||'')}" value="${esc(x.reps)}" aria-label="Repeticiones serie ${si+1}"><input data-f="rpe" inputmode="decimal" placeholder="${esc(x.trpe||'')}" value="${esc(x.rpe)}" aria-label="RPE serie ${si+1}">
-  <button class="chk" data-act="done" aria-pressed="${!!x.done}" aria-label="Serie hecha">✓</button></div>`}).join('');
+  <button class="chk" data-act="done" aria-pressed="${!!x.done}" aria-label="Serie hecha">✓</button></div>${si===ld?box:''}`}).join('');
  return `<section class="card ex" data-ei="${ei}"><header><h3>${esc(e.name)}</h3><button class="icon" data-act="exmenu" aria-label="Opciones del ejercicio">⋯</button></header>
- <p class="meta">Meta: ${esc(targetTxt(e.sets)||'libre')}</p>${last?`<p class="last"><b>Última vez · ${shortDate(last.date)}:</b> ${(w=>esc(w.slice(0,4).map(setTxt).join(' · '))+(w.length>4?' …':''))(last.sets.filter(isWork))}</p>`:''}${sugTxt(sug,e)}${e.note?`<p class="note">${esc(e.note)}</p>`:''}
+ <p class="meta">Meta: ${esc(targetTxt(e.sets)||'libre')}</p>${last?`<p class="last"><b>Última vez · ${shortDate(last.date)}:</b> ${(w=>esc(w.slice(0,4).map(setTxt).join(' · '))+(w.length>4?' …':''))(last.sets.filter(isWork))}</p>`:''}${ld<0?sugTxt(sug,e):''}${e.note?`<p class="note">${esc(e.note)}</p>`:''}
  <div class="srow head"><span></span><span>${isBw(e)?'+ kg':'kg'}</span><span>reps</span><span>RPE</span><span></span></div>${rows}
  <div class="exfoot"><button class="btn ghost small" data-act="addset">+ Serie</button><button class="btn ghost small" data-act="rmset">− Serie</button></div></section>`}
 
@@ -179,7 +194,8 @@ const A={
   S.sessions[S.date]?undoable('Sesión cambiada',[['sessions',S.date]],go):go()},
  tag(el){const{ei,si}=idx(el),s=getSess(S.date),x=s.entries[ei].sets[si];x.t=TAGS[(TAGS.indexOf(x.t)+1)%4];touch(s);render()},
  done(el){const{ei,si}=idx(el),s=getSess(S.date),e=s.entries[ei],x=e.sets[si];x.done=!x.done;
-  if(x.done){const ph=hint(e,si,S.date);if(!x.kg)x.kg=ph.kg;if(!x.reps)x.reps=ph.reps||(/^\d+$/.test(x.tr)?x.tr:'');startRest(e.rest||90,e.name)}touch(s);render()},
+  if(x.done){const ph=hint(e,si,S.date);if(!x.kg)x.kg=ph.kg;if(!x.reps)x.reps=ph.reps||(/^\d+$/.test(x.tr)?x.tr:'');startRest(e.rest||90,e.name)}touch(s);restNext(e,s);render()},
+ rpe(el){const s=getSess(S.date),e=s.entries[+el.closest('.ex').dataset.ei];e.sets[+el.closest('.ask').dataset.si].rpe=el.dataset.v;touch(s);restNext(e,s);render()},
  addset(el){const{ei}=idx(el),s=getSess(S.date),e=s.entries[ei],l=e.sets[e.sets.length-1];e.sets.push({t:'N',reps:'',kg:'',rpe:'',done:false,tr:l?l.tr:'',trpe:l?l.trpe:''});touch(s);render()},
  rmset(el){const{ei}=idx(el),s=getSess(S.date),e=s.entries[ei];if(e.sets.length<2)return;const x=e.sets[e.sets.length-1],go=()=>{e.sets.pop();touch(s)};if(x.done||x.kg||x.reps||x.rpe)undoable('Serie borrada',[['sessions',s.date]],go);else{go();render()}},
  exmenu(el){const{ei}=idx(el),s=getSess(S.date);openSheet(`<h2>${esc(s.entries[ei].name)}</h2><div class="menu"><button data-m="rep">Reemplazar ejercicio</button><button data-m="up">Mover arriba</button><button data-m="down">Mover abajo</button><button class="dng" data-m="del">Quitar de esta sesión</button></div>`);
@@ -216,7 +232,9 @@ view.addEventListener('input',e=>{const t=e.target;
  const row=t.closest&&t.closest('.srow');if(row&&t.dataset.f){const s=getSess(S.date),x=s.entries[+row.closest('.ex').dataset.ei].sets[+row.dataset.si];x[t.dataset.f]=t.value;touch(s);
   const n=work(s).length;$('#pDone').textContent=n;$('#pBar').style.width=Math.min(100,n/(planned(s)||1)*100)+'%';$('#pVol').textContent=fmt(vol(s),0);const g=$('#goal');if(g)g.outerHTML=goalCard(s);return}
  if(t.dataset.r)routineEdit(t)});
-view.addEventListener('change',e=>{const t=e.target;if(t.id==='progEx'){S.progEx=t.value;render()}else if(t.dataset.r&&t.tagName==='SELECT'){routineEdit(t);render()}});
+/* Al terminar de escribir se recalcula el ajuste sin mover el foco ni perder el toque siguiente. */
+function refreshCard(ei){const s=getSess(S.date),old=$(`.ex[data-ei="${ei}"]`);if(!old||!s.entries[ei])return;const f=document.activeElement,r=old.contains(f)&&f.dataset.f?[f.closest('.srow').dataset.si,f.dataset.f]:null;old.outerHTML=entryCard(s.entries[ei],ei,S.date);if(r)$(`.ex[data-ei="${ei}"] .srow[data-si="${r[0]}"] [data-f="${r[1]}"]`)?.focus({preventScroll:true});restNext(s.entries[ei],s)}
+view.addEventListener('change',e=>{const t=e.target;if(t.dataset.f){const ei=+t.closest('.ex').dataset.ei;setTimeout(()=>refreshCard(ei),250);return}if(t.id==='progEx'){S.progEx=t.value;render()}else if(t.dataset.r&&t.tagName==='SELECT'){routineEdit(t);render()}});
 function routineEdit(t){const d=rDay(t.dataset.d);if(!d)return;const f=t.dataset.r;
  if(f==='dname'){d.name=t.value;const l=$(`[data-dlabel="${d.id}"]`);if(l)l.textContent=t.value}else if(f==='wd')d.wd=t.value===''?null:+t.value;
  else if(f==='gex'||f==='gkg'||f==='greps'){if(f==='gex'){if(!t.value)d.goal=null;else if(!d.goal||d.goal.ex!==t.value)d.goal={ex:t.value,kg:'',reps:''}}else if(d.goal)d.goal[f.slice(1)]=t.value;syncGoal(d)}
